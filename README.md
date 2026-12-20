@@ -18,6 +18,7 @@ This project uses the existing Vercel Python/Flask setup.
 2. Add environment variables:
    - `SPOTIFY_CLIENT_ID`
    - `SPOTIFY_CLIENT_SECRET`
+   - `FLASK_SECRET_KEY` — a long random secret used to sign the OAuth state cookie
    - `SPOTIFY_REDIRECT_URI` — exactly `https://YOUR-VERCEL-DOMAIN/spotify/callback`
 3. Add the same callback URL to the Spotify Developer Dashboard.
 4. Deploy.
