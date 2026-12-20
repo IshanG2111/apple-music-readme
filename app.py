@@ -127,12 +127,28 @@ def spotify_login():
     if not client or not redirect_uri:
         return jsonify(error="Set SPOTIFY_CLIENT_ID and SPOTIFY_REDIRECT_URI in Vercel first."), 503
     scope = "user-read-currently-playing user-read-recently-played"
-    url = "https://accounts.spotify.com/authorize?response_type=code&client_id=" + client + "&scope=" + requests.utils.quote(scope) + "&redirect_uri=" + requests.utils.quote(redirect_uri, safe="")
-    return redirect(url)
+    state = secrets.token_urlsafe(24)
+    url = "https://accounts.spotify.com/authorize?response_type=code&client_id=" + client + "&scope=" + requests.utils.quote(scope) + "&state=" + state + "&redirect_uri=" + requests.utils.quote(redirect_uri, safe="")
+    response = make_response(redirect(url))
+    secret = os.getenv("FLASK_SECRET_KEY")
+    if not secret:
+        return jsonify(error="Set FLASK_SECRET_KEY in Vercel before connecting Spotify."), 503
+    signed = URLSafeTimedSerializer(secret).dumps(state, salt="spotify-oauth-state")
+    response.set_cookie("spotify_oauth_state", signed, max_age=600, httponly=True, secure=True, samesite="Lax")
+    return response
 
 @app.get("/spotify/callback")
 def spotify_callback():
     code = request.args.get("code")
+    state = request.args.get("state")
+    cookie = request.cookies.get("spotify_oauth_state")
+    secret = os.getenv("FLASK_SECRET_KEY")
+    try:
+        expected = URLSafeTimedSerializer(secret).loads(cookie, salt="spotify-oauth-state", max_age=600) if secret and cookie else None
+    except (BadSignature, SignatureExpired):
+        expected = None
+    if not state or state != expected:
+        return jsonify(error="Spotify OAuth state validation failed. Restart at /spotify/login."), 400
     if not code:
         return jsonify(error="Spotify authorization was not completed.", detail=request.args.get("error")), 400
     client, secret, redirect_uri = os.getenv("SPOTIFY_CLIENT_ID"), os.getenv("SPOTIFY_CLIENT_SECRET"), os.getenv("SPOTIFY_REDIRECT_URI")
@@ -143,7 +159,9 @@ def spotify_callback():
     r.raise_for_status()
     data = r.json()
     # The refresh token is shown only in this private, no-store callback response.
-    return Response("<h2>Spotify connected</h2><p>Copy this refresh token into Vercel as SPOTIFY_REFRESH_TOKEN, then redeploy.</p><pre>" + esc(data.get("refresh_token", "No refresh token returned")) + "</pre><p>Do not share this token. It grants access to your listening history.</p>", mimetype="text/html", headers={"Cache-Control":"no-store, private"})
+    response = make_response(Response("<h2>Spotify connected</h2><p>Copy this refresh token into Vercel as SPOTIFY_REFRESH_TOKEN, then redeploy.</p><pre>" + esc(data.get("refresh_token", "No refresh token returned")) + "</pre><p>Do not share this token. It grants access to your listening history.</p>", mimetype="text/html", headers={"Cache-Control":"no-store, private"}))
+    response.delete_cookie("spotify_oauth_state")
+    return response
 
 @app.get("/health")
 def health():
